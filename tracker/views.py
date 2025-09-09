@@ -2497,7 +2497,7 @@ def analytics_performance(request: HttpRequest):
 def inventory_stock_management(request: HttpRequest):
     """Stock management page with live inventory data and summaries"""
     from django.db.models import Sum, F, DecimalField, ExpressionWrapper
-    items_qs = InventoryItem.objects.all().order_by('name', 'brand')
+    items_qs = InventoryItem.objects.all().annotate(total_value=ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2))).order_by('name', 'brand')
     low_threshold = 5
     totals = items_qs.aggregate(
         total_skus=Count('id'),
