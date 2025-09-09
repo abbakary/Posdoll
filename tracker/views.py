@@ -1300,8 +1300,8 @@ def reports(request: HttpRequest):
             "filters": {"from": f_from, "to": f_to, "type": f_type},
             "charts_json": json.dumps(charts),
             "period": period or ("monthly" if not f_from and not f_to else "custom"),
-            "export_from": f_from or (labels|first if labels else ""),
-            "export_to": f_to or (labels|last if labels else ""),
+            "export_from": f_from or (labels[0] if labels else ""),
+            "export_to": f_to or (labels[-1] if labels else ""),
         },
     )
 
