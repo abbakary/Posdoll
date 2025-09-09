@@ -55,6 +55,7 @@ urlpatterns = [
 
     # Admin-only Organization Management
     path("organization/", views.organization_management, name="organization"),
+    path("organization/export/", views.organization_export, name="organization_export"),
 
     # Vehicle management
     path("vehicles/<int:customer_id>/add/", views.vehicle_add, name="vehicle_add"),
