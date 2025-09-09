@@ -1888,6 +1888,61 @@ def organization_management(request: HttpRequest):
     })
 
 @login_required
+@user_passes_test(lambda u: u.is_superuser)
+def organization_export(request: HttpRequest):
+    org_types = ['government','ngo','company']
+    q = request.GET.get('q','').strip()
+    status = request.GET.get('status','')
+    time_period = request.GET.get('period','6months')
+    today = timezone.now().date()
+    if time_period == '1month':
+        start_date = today - timezone.timedelta(days=30)
+    elif time_period == '3months':
+        start_date = today - timezone.timedelta(days=90)
+    elif time_period == '1year':
+        start_date = today - timezone.timedelta(days=365)
+    else:
+        start_date = today - timezone.timedelta(days=180)
+
+    base = Customer.objects.filter(customer_type__in=org_types)
+    if q:
+        base = base.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
+    qs = base.annotate(
+        recent_orders_count=Count('orders', filter=Q(orders__created_at__date__gte=start_date)),
+        last_order_date=Max('orders__created_at'),
+        service_orders=Count('orders', filter=Q(orders__type='service', orders__created_at__date__gte=start_date)),
+        sales_orders=Count('orders', filter=Q(orders__type='sales', orders__created_at__date__gte=start_date)),
+        consultation_orders=Count('orders', filter=Q(orders__type='consultation', orders__created_at__date__gte=start_date)),
+        completed_orders=Count('orders', filter=Q(orders__status='completed', orders__created_at__date__gte=start_date)),
+        vehicles_count=Count('vehicles', distinct=True),
+    )
+    if status == 'returning':
+        qs = qs.filter(total_visits__gt=1)
+
+    import csv
+    resp = HttpResponse(content_type='text/csv')
+    resp['Content-Disposition'] = 'attachment; filename="organization_customers.csv"'
+    w = csv.writer(resp)
+    w.writerow(['Code','Organization','Contact','Phone','Type','Visits','Orders (period)','Service','Sales','Consult','Completed','Vehicles','Last Order'])
+    for c in qs.iterator():
+        w.writerow([
+            c.code,
+            c.organization_name or '',
+            c.full_name,
+            c.phone,
+            c.customer_type,
+            c.total_visits,
+            c.recent_orders_count,
+            c.service_orders,
+            c.sales_orders,
+            c.consultation_orders,
+            c.completed_orders,
+            c.vehicles_count,
+            c.last_order_date.isoformat() if c.last_order_date else ''
+        ])
+    return resp
+
+@login_required
 @user_passes_test(lambda u: u.is_superuser or u.is_staff)
 def users_list(request: HttpRequest):
     q = request.GET.get('q','').strip()
