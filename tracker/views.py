@@ -1810,16 +1810,82 @@ def inventory_delete(request: HttpRequest, pk: int):
 def organization_management(request: HttpRequest):
     org_types = ['government', 'ngo', 'company']
     q = request.GET.get('q','').strip()
-    qs = Customer.objects.filter(customer_type__in=org_types).order_by('-registration_date')
+    status = request.GET.get('status','')
+    sort_by = request.GET.get('sort','last_order_date')
+    time_period = request.GET.get('period','6months')
+
+    # Period
+    today = timezone.now().date()
+    if time_period == '1month':
+        start_date = today - timezone.timedelta(days=30)
+    elif time_period == '3months':
+        start_date = today - timezone.timedelta(days=90)
+    elif time_period == '1year':
+        start_date = today - timezone.timedelta(days=365)
+    else:
+        start_date = today - timezone.timedelta(days=180)
+
+    base = Customer.objects.filter(customer_type__in=org_types)
     if q:
-        qs = qs.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
-    paginator = Paginator(qs, 20)
+        base = base.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
+
+    customers_qs = base.annotate(
+        recent_orders_count=Count('orders', filter=Q(orders__created_at__date__gte=start_date)),
+        last_order_date=Max('orders__created_at'),
+        service_orders=Count('orders', filter=Q(orders__type='service', orders__created_at__date__gte=start_date)),
+        sales_orders=Count('orders', filter=Q(orders__type='sales', orders__created_at__date__gte=start_date)),
+        consultation_orders=Count('orders', filter=Q(orders__type='consultation', orders__created_at__date__gte=start_date)),
+        completed_orders=Count('orders', filter=Q(orders__status='completed', orders__created_at__date__gte=start_date)),
+        cancelled_orders=Count('orders', filter=Q(orders__status='cancelled', orders__created_at__date__gte=start_date)),
+        vehicles_count=Count('vehicles', distinct=True)
+    )
+
+    if status == 'returning':
+        customers_qs = customers_qs.filter(total_visits__gt=1)
+
+    if sort_by in ['recent_orders_count','total_spent','last_order_date','vehicles_count','completed_orders']:
+        customers_qs = customers_qs.order_by(f'-{sort_by}')
+    else:
+        customers_qs = customers_qs.order_by('-last_order_date')
+
+    paginator = Paginator(customers_qs, 20)
     page = request.GET.get('page')
     customers = paginator.get_page(page)
-    type_counts = Customer.objects.filter(customer_type__in=org_types).values('customer_type').annotate(c=Count('id'))
+
+    # Header counts
+    type_counts = base.values('customer_type').annotate(c=Count('id'))
     counts = {row['customer_type']: row['c'] for row in type_counts}
     total_org = sum(counts.values()) if counts else 0
-    return render(request, 'tracker/organization.html', { 'customers': customers, 'q': q, 'counts': counts, 'total_org': total_org })
+
+    # Charts
+    orders_scope = Order.objects.filter(customer__in=base, created_at__date__gte=start_date)
+    if status == 'returning':
+        orders_scope = orders_scope.filter(customer__total_visits__gt=1)
+    type_dist = {r['type']: r['c'] for r in orders_scope.values('type').annotate(c=Count('id'))}
+    from django.db.models.functions import TruncMonth
+    month_rows = orders_scope.annotate(m=TruncMonth('created_at')).values('m').annotate(c=Count('id')).order_by('m')
+    trend_labels = [(r['m'].strftime('%Y-%m') if r['m'] else '') for r in month_rows]
+    trend_values = [r['c'] for r in month_rows]
+    charts = {
+        'type': {
+            'labels': ['Service','Sales','Consultation'],
+            'values': [type_dist.get('service',0), type_dist.get('sales',0), type_dist.get('consultation',0)]
+        },
+        'trend': {'labels': trend_labels, 'values': trend_values}
+    }
+
+    return render(request, 'tracker/organization.html', {
+        'customers': customers,
+        'q': q,
+        'counts': counts,
+        'total_org': total_org,
+        'status': status,
+        'sort_by': sort_by,
+        'time_period': time_period,
+        'start_date': start_date,
+        'end_date': today,
+        'charts_json': json.dumps(charts),
+    })
 
 @login_required
 @user_passes_test(lambda u: u.is_superuser or u.is_staff)
