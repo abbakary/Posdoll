@@ -1,7 +1,7 @@
 from django import http
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse, HttpRequest, HttpResponse
-from django.db.models import Count, Avg, Q, Sum, Case, When, F, Value
+from django.db.models import Count, Avg, Q, Sum, Case, When, F, Value, DecimalField, ExpressionWrapper
 from django.db.models.functions import TruncDate, TruncDay, TruncMonth, Concat
 from django.utils import timezone
 from django.contrib.auth.views import LoginView
@@ -1202,6 +1202,25 @@ def reports(request: HttpRequest):
     f_from = request.GET.get("from")
     f_to = request.GET.get("to")
     f_type = request.GET.get("type", "all")
+    period = request.GET.get("period", "")
+    # If no explicit range provided, derive from period
+    today = timezone.localdate()
+    if (not f_from or not f_to) and period:
+        if period == 'daily':
+            f_from = f_from or today.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == 'weekly':
+            start = today - timezone.timedelta(days=6)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == 'yearly':
+            start = today.replace(month=1, day=1)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        else:  # monthly default (last 30 days)
+            start = today - timezone.timedelta(days=29)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
     qs = Order.objects.select_related("customer").order_by("-created_at")
     if f_from:
         try:
@@ -1221,14 +1240,69 @@ def reports(request: HttpRequest):
     stats = {
         "total": total,
         "completed": by_status.get("completed", 0),
-        "in_progress": by_status.get("in_progress", 0),
+        "in_progress": by_status.get("in_progress", 0) + by_status.get("assigned", 0) + by_status.get("created", 0),
         "cancelled": by_status.get("cancelled", 0),
     }
+
+    # Charts (trend/status/type) for selected range
+    from django.db.models.functions import TruncDate
+    trend_map = {row['day']: row['c'] for row in qs.annotate(day=TruncDate('created_at')).values('day').annotate(c=Count('id'))}
+    labels = []
+    values = []
+    if f_from and f_to:
+        try:
+            from datetime import date, timedelta
+            start = date.fromisoformat(f_from)
+            end = date.fromisoformat(f_to)
+            days = (end - start).days
+            for i in range(days + 1):
+                d = start + timedelta(days=i)
+                labels.append(d.isoformat())
+                values.append(trend_map.get(d, 0))
+        except Exception:
+            pass
+    if not labels:
+        for d, c in sorted(trend_map.items()):
+            labels.append(d.isoformat() if hasattr(d, 'isoformat') else str(d))
+            values.append(c)
+
+    type_counts = {row['type']: row['c'] for row in qs.values('type').annotate(c=Count('id'))}
+
+    charts = {
+        'status': {
+            'labels': ['Created','Assigned','In Progress','Completed','Cancelled'],
+            'values': [
+                by_status.get('created',0),
+                by_status.get('assigned',0),
+                by_status.get('in_progress',0),
+                by_status.get('completed',0),
+                by_status.get('cancelled',0),
+            ]
+        },
+        'type': {
+            'labels': ['Service','Sales','Consultation'],
+            'values': [
+                type_counts.get('service',0),
+                type_counts.get('sales',0),
+                type_counts.get('consultation',0),
+            ]
+        },
+        'trend': {'labels': labels, 'values': values},
+    }
+
     orders = list(qs[:300])
     return render(
         request,
         "tracker/reports.html",
-        {"orders": orders, "stats": stats, "filters": {"from": f_from, "to": f_to, "type": f_type}},
+        {
+            "orders": orders,
+            "stats": stats,
+            "filters": {"from": f_from, "to": f_to, "type": f_type},
+            "charts_json": json.dumps(charts),
+            "period": period or ("monthly" if not f_from and not f_to else "custom"),
+            "export_from": f_from or (labels[0] if labels else ""),
+            "export_to": f_to or (labels[-1] if labels else ""),
+        },
     )
 
 @login_required
@@ -1736,16 +1810,137 @@ def inventory_delete(request: HttpRequest, pk: int):
 def organization_management(request: HttpRequest):
     org_types = ['government', 'ngo', 'company']
     q = request.GET.get('q','').strip()
-    qs = Customer.objects.filter(customer_type__in=org_types).order_by('-registration_date')
+    status = request.GET.get('status','')
+    sort_by = request.GET.get('sort','last_order_date')
+    time_period = request.GET.get('period','6months')
+
+    # Period
+    today = timezone.now().date()
+    if time_period == '1month':
+        start_date = today - timezone.timedelta(days=30)
+    elif time_period == '3months':
+        start_date = today - timezone.timedelta(days=90)
+    elif time_period == '1year':
+        start_date = today - timezone.timedelta(days=365)
+    else:
+        start_date = today - timezone.timedelta(days=180)
+
+    base = Customer.objects.filter(customer_type__in=org_types)
     if q:
-        qs = qs.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
-    paginator = Paginator(qs, 20)
+        base = base.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
+
+    customers_qs = base.annotate(
+        recent_orders_count=Count('orders', filter=Q(orders__created_at__date__gte=start_date)),
+        last_order_date=Max('orders__created_at'),
+        service_orders=Count('orders', filter=Q(orders__type='service', orders__created_at__date__gte=start_date)),
+        sales_orders=Count('orders', filter=Q(orders__type='sales', orders__created_at__date__gte=start_date)),
+        consultation_orders=Count('orders', filter=Q(orders__type='consultation', orders__created_at__date__gte=start_date)),
+        completed_orders=Count('orders', filter=Q(orders__status='completed', orders__created_at__date__gte=start_date)),
+        cancelled_orders=Count('orders', filter=Q(orders__status='cancelled', orders__created_at__date__gte=start_date)),
+        vehicles_count=Count('vehicles', distinct=True)
+    )
+
+    if status == 'returning':
+        customers_qs = customers_qs.filter(total_visits__gt=1)
+
+    if sort_by in ['recent_orders_count','total_spent','last_order_date','vehicles_count','completed_orders']:
+        customers_qs = customers_qs.order_by(f'-{sort_by}')
+    else:
+        customers_qs = customers_qs.order_by('-last_order_date')
+
+    paginator = Paginator(customers_qs, 20)
     page = request.GET.get('page')
     customers = paginator.get_page(page)
-    type_counts = Customer.objects.filter(customer_type__in=org_types).values('customer_type').annotate(c=Count('id'))
+
+    # Header counts
+    type_counts = base.values('customer_type').annotate(c=Count('id'))
     counts = {row['customer_type']: row['c'] for row in type_counts}
     total_org = sum(counts.values()) if counts else 0
-    return render(request, 'tracker/organization.html', { 'customers': customers, 'q': q, 'counts': counts, 'total_org': total_org })
+
+    # Charts
+    orders_scope = Order.objects.filter(customer__in=base, created_at__date__gte=start_date)
+    if status == 'returning':
+        orders_scope = orders_scope.filter(customer__total_visits__gt=1)
+    type_dist = {r['type']: r['c'] for r in orders_scope.values('type').annotate(c=Count('id'))}
+    from django.db.models.functions import TruncMonth
+    month_rows = orders_scope.annotate(m=TruncMonth('created_at')).values('m').annotate(c=Count('id')).order_by('m')
+    trend_labels = [(r['m'].strftime('%Y-%m') if r['m'] else '') for r in month_rows]
+    trend_values = [r['c'] for r in month_rows]
+    charts = {
+        'type': {
+            'labels': ['Service','Sales','Consultation'],
+            'values': [type_dist.get('service',0), type_dist.get('sales',0), type_dist.get('consultation',0)]
+        },
+        'trend': {'labels': trend_labels, 'values': trend_values}
+    }
+
+    return render(request, 'tracker/organization.html', {
+        'customers': customers,
+        'q': q,
+        'counts': counts,
+        'total_org': total_org,
+        'status': status,
+        'sort_by': sort_by,
+        'time_period': time_period,
+        'start_date': start_date,
+        'end_date': today,
+        'charts_json': json.dumps(charts),
+    })
+
+@login_required
+@user_passes_test(lambda u: u.is_superuser)
+def organization_export(request: HttpRequest):
+    org_types = ['government','ngo','company']
+    q = request.GET.get('q','').strip()
+    status = request.GET.get('status','')
+    time_period = request.GET.get('period','6months')
+    today = timezone.now().date()
+    if time_period == '1month':
+        start_date = today - timezone.timedelta(days=30)
+    elif time_period == '3months':
+        start_date = today - timezone.timedelta(days=90)
+    elif time_period == '1year':
+        start_date = today - timezone.timedelta(days=365)
+    else:
+        start_date = today - timezone.timedelta(days=180)
+
+    base = Customer.objects.filter(customer_type__in=org_types)
+    if q:
+        base = base.filter(Q(full_name__icontains=q) | Q(phone__icontains=q) | Q(email__icontains=q) | Q(organization_name__icontains=q) | Q(code__icontains=q))
+    qs = base.annotate(
+        recent_orders_count=Count('orders', filter=Q(orders__created_at__date__gte=start_date)),
+        last_order_date=Max('orders__created_at'),
+        service_orders=Count('orders', filter=Q(orders__type='service', orders__created_at__date__gte=start_date)),
+        sales_orders=Count('orders', filter=Q(orders__type='sales', orders__created_at__date__gte=start_date)),
+        consultation_orders=Count('orders', filter=Q(orders__type='consultation', orders__created_at__date__gte=start_date)),
+        completed_orders=Count('orders', filter=Q(orders__status='completed', orders__created_at__date__gte=start_date)),
+        vehicles_count=Count('vehicles', distinct=True),
+    )
+    if status == 'returning':
+        qs = qs.filter(total_visits__gt=1)
+
+    import csv
+    resp = HttpResponse(content_type='text/csv')
+    resp['Content-Disposition'] = 'attachment; filename="organization_customers.csv"'
+    w = csv.writer(resp)
+    w.writerow(['Code','Organization','Contact','Phone','Type','Visits','Orders (period)','Service','Sales','Consult','Completed','Vehicles','Last Order'])
+    for c in qs.iterator():
+        w.writerow([
+            c.code,
+            c.organization_name or '',
+            c.full_name,
+            c.phone,
+            c.customer_type,
+            c.total_visits,
+            c.recent_orders_count,
+            c.service_orders,
+            c.sales_orders,
+            c.consultation_orders,
+            c.completed_orders,
+            c.vehicles_count,
+            c.last_order_date.isoformat() if c.last_order_date else ''
+        ])
+    return resp
 
 @login_required
 @user_passes_test(lambda u: u.is_superuser or u.is_staff)
@@ -2257,7 +2452,7 @@ def backup_restore(request: HttpRequest):
 # All report views are now in the reports.py module
 # These are just aliases for backward compatibility
 
-    return reports.view_saved_report(request, report_id)
+    
 
 # ---------------------------
 # Analytics Sub-Pages
@@ -2300,10 +2495,27 @@ def analytics_performance(request: HttpRequest):
 # ---------------------------
 @login_required
 def inventory_stock_management(request: HttpRequest):
-    """Stock management page"""
+    """Stock management page with live inventory data and summaries"""
+    from django.db.models import Sum, F, DecimalField, ExpressionWrapper
+    items_qs = InventoryItem.objects.all().annotate(total_value=ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2))).order_by('name', 'brand')
+    low_threshold = 5
+    totals = items_qs.aggregate(
+        total_skus=Count('id'),
+        total_quantity=Sum('quantity'),
+        total_value=Sum(ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2)))
+    )
+    low_stock_count = items_qs.filter(quantity__gt=0, quantity__lte=low_threshold).count()
+    out_of_stock_count = items_qs.filter(quantity=0).count()
     return render(request, 'tracker/inventory_stock_management.html', {
         'page_title': 'Stock Management',
         'today': timezone.localdate(),
+        'items': list(items_qs),
+        'low_threshold': low_threshold,
+        'low_stock_count': low_stock_count,
+        'out_of_stock_count': out_of_stock_count,
+        'total_skus': totals.get('total_skus') or 0,
+        'total_quantity': totals.get('total_quantity') or 0,
+        'total_value': totals.get('total_value') or 0,
     })
 
 @login_required

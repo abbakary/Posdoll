@@ -1,0 +1,269 @@
+{% extends 'tracker/base.html' %}
+{% load static %}
+
+{% block title %}Customer Groups{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="page-title">
+    <div class="row align-items-center">
+      <div class="col-6"><h4>Customer Groups</h4></div>
+      <div class="col-6">
+        <ol class="breadcrumb">
+          <li class="breadcrumb-item"><a href="{% url 'tracker:dashboard' %}">Home</a></li>
+          <li class="breadcrumb-item active">Customer Groups</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="container-fluid">
+  <div class="row g-3">
+    <!-- Sidebar: Filters & Group selector -->
+    <div class="col-xl-3 col-lg-4">
+      <div class="card mb-3">
+        <div class="card-header"><h5 class="mb-0">Filters</h5></div>
+        <div class="card-body">
+          <form method="get" action="{% url 'tracker:customer_groups' %}" class="row g-2">
+            <div class="col-12">
+              <label class="form-label">Group</label>
+              <select class="form-select" name="group">
+                <option value="all" {% if selected_group == 'all' %}selected{% endif %}>All</option>
+                {% for code, name in customer_type_choices %}
+                  <option value="{{ code }}" {% if selected_group == code %}selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Time Period</label>
+              <select class="form-select" name="period">
+                <option value="1month" {% if time_period == '1month' %}selected{% endif %}>Last 30 days</option>
+                <option value="3months" {% if time_period == '3months' %}selected{% endif %}>Last 3 months</option>
+                <option value="6months" {% if time_period == '6months' %}selected{% endif %}>Last 6 months</option>
+                <option value="1year" {% if time_period == '1year' %}selected{% endif %}>Last year</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Sort By</label>
+              <select class="form-select" name="sort">
+                <option value="total_spent" {% if sort_by == 'total_spent' %}selected{% endif %}>Total Spent</option>
+                <option value="recent_orders_count" {% if sort_by == 'recent_orders_count' %}selected{% endif %}>Orders (period)</option>
+                <option value="last_order_date" {% if sort_by == 'last_order_date' %}selected{% endif %}>Last Order</option>
+                <option value="vehicles_count" {% if sort_by == 'vehicles_count' %}selected{% endif %}>Vehicles</option>
+              </select>
+            </div>
+            <div class="col-12 d-grid gap-2 mt-2">
+              <button class="btn btn-primary" type="submit"><i class="fa fa-filter me-1"></i> Apply</button>
+              <a class="btn btn-outline-primary" href="{% url 'tracker:customer_groups_export' %}?group={{ selected_group }}&period={{ time_period }}">
+                <i class="fa fa-download me-1"></i> Export CSV
+              </a>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Group list -->
+      <div class="card">
+        <div class="card-header"><h6 class="mb-0">Groups</h6></div>
+        <div class="card-body p-0">
+          <ul class="list-group list-group-flush">
+            {% for code, group in customer_groups.items %}
+              <li class="list-group-item d-flex justify-content-between align-items-center">
+                <a href="{% url 'tracker:customer_groups' %}?group={{ code }}&period={{ time_period }}&sort={{ sort_by }}" class="text-decoration-none">
+                  {{ group.name }}
+                </a>
+                <span class="badge badge-light text-dark">{{ group.total_customers }}</span>
+              </li>
+            {% empty %}
+              <li class="list-group-item text-muted">No groups found</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main content -->
+    <div class="col-xl-9 col-lg-8">
+      <!-- Overall KPIs -->
+      <div class="row g-3 mb-1">
+        <div class="col-sm-6 col-lg-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Customers</p><h3 class="mb-0">{{ overall_stats.total_customers|default:0 }}</h3></div></div></div>
+        <div class="col-sm-6 col-lg-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Revenue</p><h3 class="mb-0">{{ overall_stats.total_revenue|default:0 }}</h3></div></div></div>
+        <div class="col-sm-6 col-lg-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Orders (period)</p><h3 class="mb-0">{{ overall_stats.total_orders|default:0 }}</h3></div></div></div>
+        <div class="col-sm-6 col-lg-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Avg Orders/Customer</p><h3 class="mb-0">{{ overall_stats.avg_orders_per_customer|default:0 }}</h3></div></div></div>
+      </div>
+
+      {% if selected_group != 'all' and selected_group in customer_groups %}
+        {% with g=customer_groups.selected_group %}{% endwith %}
+        {% with g=customer_groups[selected_group] %}
+        <div class="row g-3">
+          <!-- Group overview -->
+          <div class="col-12"><div class="card"><div class="card-header d-flex justify-content-between align-items-center"><h5 class="mb-0">{{ g.name }} Overview</h5><span class="text-muted f-12">{{ start_date }} → {{ end_date }}</span></div>
+            <div class="card-body">
+              <div class="row g-3">
+                <div class="col-sm-6 col-lg-3"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Customers</div><div class="f-w-600">{{ g.total_customers }}</div></div></div></div>
+                <div class="col-sm-6 col-lg-3"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Revenue</div><div class="f-w-600">{{ g.stats.total_revenue|default:0 }}</div></div></div></div>
+                <div class="col-sm-6 col-lg-3"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Orders</div><div class="f-w-600">{{ g.stats.total_orders|default:0 }}</div></div></div></div>
+                <div class="col-sm-6 col-lg-3"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Completion Rate</div><div class="f-w-600">{{ g.trends.completion_rate }}%</div></div></div></div>
+              </div>
+              <div class="row g-3 mt-1">
+                <div class="col-md-6">
+                  <div class="card mb-0"><div class="card-header"><h6 class="mb-0">Segmentation</h6></div>
+                    <div class="card-body">
+                      <ul class="list-unstyled mb-0">
+                        <li>High value (≥ 1000): <strong>{{ g.segmentation.high_value }}</strong></li>
+                        <li>Medium value (500–999): <strong>{{ g.segmentation.medium_value }}</strong></li>
+                        <li>Low value (< 500): <strong>{{ g.segmentation.low_value }}</strong></li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-md-6">
+                  <div class="card mb-0"><div class="card-header"><h6 class="mb-0">Activity</h6></div>
+                    <div class="card-body">
+                      <ul class="list-unstyled mb-0">
+                        <li>Very Active (≥5 orders): <strong>{{ g.activity_levels.very_active }}</strong></li>
+                        <li>Active (2–4 orders): <strong>{{ g.activity_levels.active }}</strong></li>
+                        <li>Inactive (<2 orders): <strong>{{ g.activity_levels.inactive }}</strong></li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div></div>
+          </div>
+
+          <!-- Monthly trend chart -->
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header"><h6 class="mb-0">Monthly Trend</h6></div>
+              <div class="card-body"><div id="cgTrend" style="height:320px"></div></div>
+            </div>
+          </div>
+
+          <!-- Detailed customers table -->
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">Customers in {{ g.name }}</h5>
+                <a class="btn btn-light btn-sm" href="{% url 'tracker:customer_groups_export' %}?group={{ selected_group }}&period={{ time_period }}">Export</a>
+              </div>
+              <div class="card-body">
+                <div class="table-responsive">
+                  <table class="table" id="cgTable">
+                    <thead>
+                      <tr>
+                        <th class="text-center">Truck</th>
+                        <th>Code</th>
+                        <th>Name</th>
+                        <th>Phone</th>
+                        <th>Visits</th>
+                        <th>Total Spent</th>
+                        <th>Orders</th>
+                        <th>Service</th>
+                        <th>Sales</th>
+                        <th>Consult</th>
+                        <th>Completed</th>
+                        <th>Vehicles</th>
+                        <th>Last Order</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for c in detailed_customers %}
+                        <tr>
+                          <td class="text-center"><img class="truck-thumb" src="https://cdn.builder.io/api/v1/image/assets%2Fbebc376cdd2f4ab3aba9527a99ac7787%2F5125af9d931849989d61e52df11234aa?format=webp&width=800" alt="Truck"></td>
+                          <td class="text-nowrap">{{ c.code }}</td>
+                          <td class="text-nowrap">{{ c.full_name }}</td>
+                          <td>{{ c.phone }}</td>
+                          <td>{{ c.total_visits }}</td>
+                          <td>{{ c.total_spent }}</td>
+                          <td>{{ c.recent_orders_count }}</td>
+                          <td>{{ c.service_orders }}</td>
+                          <td>{{ c.sales_orders }}</td>
+                          <td>{{ c.consultation_orders }}</td>
+                          <td>{{ c.completed_orders }}</td>
+                          <td>{{ c.vehicles_count }}</td>
+                          <td>{% if c.last_order_date %}{{ c.last_order_date|date:'Y-m-d' }}{% else %}-{% endif %}</td>
+                          <td class="text-end">
+                            <div class="dropdown d-inline-block">
+                              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Actions">⋮</button>
+                              <ul class="dropdown-menu dropdown-menu-end">
+                                <li><a class="dropdown-item" href="{% url 'tracker:customer_detail' c.id %}">View Profile</a></li>
+                                <li><a class="dropdown-item" href="{% url 'tracker:create_order_for_customer' c.id %}">Create Order</a></li>
+                                <li><a class="dropdown-item" href="{% url 'tracker:customer_edit' c.id %}">Edit</a></li>
+                              </ul>
+                            </div>
+                          </td>
+                        </tr>
+                      {% empty %}
+                        <tr><td colspan="14" class="text-center text-muted">No customers for this selection</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endwith %}
+      {% else %}
+        <!-- Overview by group when none selected -->
+        <div class="row g-3">
+          {% for code, g in customer_groups.items %}
+            <div class="col-md-6">
+              <div class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                  <h5 class="mb-0">{{ g.name }}</h5>
+                  <a class="btn btn-sm btn-light" href="{% url 'tracker:customer_groups' %}?group={{ code }}&period={{ time_period }}&sort={{ sort_by }}">View</a>
+                </div>
+                <div class="card-body">
+                  <div class="row g-3">
+                    <div class="col-6"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Customers</div><div class="f-w-600">{{ g.total_customers }}</div></div></div></div>
+                    <div class="col-6"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Orders</div><div class="f-w-600">{{ g.stats.total_orders|default:0 }}</div></div></div></div>
+                    <div class="col-6"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Revenue</div><div class="f-w-600">{{ g.stats.total_revenue|default:0 }}</div></div></div></div>
+                    <div class="col-6"><div class="card mb-0"><div class="card-body p-3 text-center"><div class="f-12 f-light">Completion</div><div class="f-w-600">{{ g.trends.completion_rate }}%</div></div></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          {% empty %}
+            <div class="col-12"><div class="alert alert-info">No customer groups available.</div></div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'assets/js/datatable/datatables/jquery.dataTables.min.js' %}"></script>
+<script src="{% static 'assets/js/datatable/datatables/datatable.custom.js' %}"></script>
+<script>
+  (function(){
+    if (window.jQuery && $('#cgTable').length) {
+      $('#cgTable').DataTable({pageLength: 10, order:[[12,'desc']]});
+    }
+    if (window.echarts && document.getElementById('cgTrend')) {
+      var t = echarts.init(document.getElementById('cgTrend'));
+      var trends = {{ monthly_trends|safe }};
+      var selected = '{{ selected_group }}';
+      var seriesData = [];
+      var x = [];
+      if (selected && selected !== 'all' && trends[selected]) {
+        var data = trends[selected].data || [];
+        for (var i=0;i<data.length;i++){ x.push((data[i].month||'').toString().slice(0,10)); seriesData.push(data[i].orders||0); }
+      }
+      t.setOption({
+        tooltip:{trigger:'axis'},
+        xAxis:{type:'category',data:x},
+        yAxis:{type:'value'},
+        grid:{left:40,right:10,top:20,bottom:40},
+        series:[{type:'line',smooth:true,data:seriesData,areaStyle:{}}]
+      });
+      window.addEventListener('resize', function(){ t.resize(); });
+    }
+  })();
+</script>
+{% endblock %}

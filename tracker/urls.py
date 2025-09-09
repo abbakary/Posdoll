@@ -33,7 +33,10 @@ urlpatterns = [
     path("analytics/service/", views.analytics_service, name="analytics_service"),
     path("analytics/revenue/", views.analytics_revenue, name="analytics_revenue"),
     path("analytics/performance/", views.analytics_performance, name="analytics_performance"),
-    
+
+    # Reports
+    path("reports/", views.reports, name="reports"),
+    path("reports/export/", views.reports_export, name="reports_export"),
 
     # Inquiry management
     path("inquiries/", views.inquiries, name="inquiries"),
@@ -52,6 +55,7 @@ urlpatterns = [
 
     # Admin-only Organization Management
     path("organization/", views.organization_management, name="organization"),
+    path("organization/export/", views.organization_export, name="organization_export"),
 
     # Vehicle management
     path("vehicles/<int:customer_id>/add/", views.vehicle_add, name="vehicle_add"),

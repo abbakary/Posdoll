@@ -58,15 +58,31 @@ def send_sms(phone: str, message: str) -> tuple[bool, str]:
 from django.core.cache import cache
 from django.utils import timezone
 
-def add_audit_log(user, action: str, details: str | None = None) -> None:
+def add_audit_log(user=None, action: str | None = None, details: str | None = None, **kwargs) -> None:
+    """Record an audit entry in cache.
+    Accepts flexible arguments:
+      - action or action_type
+      - details or description
+      - ip (optional)
+      - any extra metadata via kwargs stored under 'meta'
+    """
     try:
         logs = cache.get('audit_logs', []) or []
+        action_val = action or kwargs.pop('action_type', None) or ''
+        description_val = (kwargs.pop('description', None) or details or '')
+        ip = kwargs.pop('ip', None)
+        # Remaining kwargs are metadata
+        meta = {k: v for k, v in kwargs.items() if v is not None}
         entry = {
-            'time': timezone.localtime().strftime('%Y-%m-%d %H:%M:%S'),
+            'timestamp': timezone.localtime().strftime('%Y-%m-%d %H:%M:%S'),
             'user': getattr(user, 'username', str(user) if user else 'system'),
-            'action': action,
-            'details': details or ''
+            'action': action_val,
+            'description': description_val,
         }
+        if ip:
+            entry['ip'] = ip
+        if meta:
+            entry['meta'] = meta
         logs.append(entry)
         logs = logs[-500:]
         cache.set('audit_logs', logs, None)

@@ -69,6 +69,7 @@
           <table class="table mb-0">
             <thead>
               <tr>
+                <th class="text-center">Truck</th>
                 <th>Order</th>
                 <th>Customer</th>
                 <th>Vehicle</th>
@@ -82,6 +83,7 @@
             <tbody>
               {% for o in orders %}
                 <tr>
+                  <td class="text-center"><img class="truck-thumb" src="https://cdn.builder.io/api/v1/image/assets%2Fbebc376cdd2f4ab3aba9527a99ac7787%2F5125af9d931849989d61e52df11234aa?format=webp&width=800" alt="Truck"></td>
                   <td class="text-nowrap"><a href="{% url 'tracker:order_detail' o.id %}">{{ o.order_number }}</a></td>
                   <td class="text-nowrap"><a href="{% url 'tracker:customer_detail' o.customer.id %}">{{ o.customer.full_name }}</a></td>
                   <td class="text-nowrap">{{ o.vehicle.plate_number|default:'-' }}</td>
