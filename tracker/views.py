@@ -1,7 +1,7 @@
 from django import http
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse, HttpRequest, HttpResponse
-from django.db.models import Count, Avg, Q, Sum, Case, When, F, Value
+from django.db.models import Count, Avg, Q, Sum, Case, When, F, Value, DecimalField, ExpressionWrapper
 from django.db.models.functions import TruncDate, TruncDay, TruncMonth, Concat
 from django.utils import timezone
 from django.contrib.auth.views import LoginView
@@ -2495,10 +2495,27 @@ def analytics_performance(request: HttpRequest):
 # ---------------------------
 @login_required
 def inventory_stock_management(request: HttpRequest):
-    """Stock management page"""
+    """Stock management page with live inventory data and summaries"""
+    from django.db.models import Sum, F, DecimalField, ExpressionWrapper
+    items_qs = InventoryItem.objects.all().order_by('name', 'brand')
+    low_threshold = 5
+    totals = items_qs.aggregate(
+        total_skus=Count('id'),
+        total_quantity=Sum('quantity'),
+        total_value=Sum(ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2)))
+    )
+    low_stock_count = items_qs.filter(quantity__gt=0, quantity__lte=low_threshold).count()
+    out_of_stock_count = items_qs.filter(quantity=0).count()
     return render(request, 'tracker/inventory_stock_management.html', {
         'page_title': 'Stock Management',
         'today': timezone.localdate(),
+        'items': list(items_qs),
+        'low_threshold': low_threshold,
+        'low_stock_count': low_stock_count,
+        'out_of_stock_count': out_of_stock_count,
+        'total_skus': totals.get('total_skus') or 0,
+        'total_quantity': totals.get('total_quantity') or 0,
+        'total_value': totals.get('total_value') or 0,
     })
 
 @login_required
