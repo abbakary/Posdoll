@@ -1202,6 +1202,25 @@ def reports(request: HttpRequest):
     f_from = request.GET.get("from")
     f_to = request.GET.get("to")
     f_type = request.GET.get("type", "all")
+    period = request.GET.get("period", "")
+    # If no explicit range provided, derive from period
+    today = timezone.localdate()
+    if (not f_from or not f_to) and period:
+        if period == 'daily':
+            f_from = f_from or today.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == 'weekly':
+            start = today - timezone.timedelta(days=6)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == 'yearly':
+            start = today.replace(month=1, day=1)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        else:  # monthly default (last 30 days)
+            start = today - timezone.timedelta(days=29)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
     qs = Order.objects.select_related("customer").order_by("-created_at")
     if f_from:
         try:
@@ -1221,14 +1240,69 @@ def reports(request: HttpRequest):
     stats = {
         "total": total,
         "completed": by_status.get("completed", 0),
-        "in_progress": by_status.get("in_progress", 0),
+        "in_progress": by_status.get("in_progress", 0) + by_status.get("assigned", 0) + by_status.get("created", 0),
         "cancelled": by_status.get("cancelled", 0),
     }
+
+    # Charts (trend/status/type) for selected range
+    from django.db.models.functions import TruncDate
+    trend_map = {row['day']: row['c'] for row in qs.annotate(day=TruncDate('created_at')).values('day').annotate(c=Count('id'))}
+    labels = []
+    values = []
+    if f_from and f_to:
+        try:
+            from datetime import date, timedelta
+            start = date.fromisoformat(f_from)
+            end = date.fromisoformat(f_to)
+            days = (end - start).days
+            for i in range(days + 1):
+                d = start + timedelta(days=i)
+                labels.append(d.isoformat())
+                values.append(trend_map.get(d, 0))
+        except Exception:
+            pass
+    if not labels:
+        for d, c in sorted(trend_map.items()):
+            labels.append(d.isoformat() if hasattr(d, 'isoformat') else str(d))
+            values.append(c)
+
+    type_counts = {row['type']: row['c'] for row in qs.values('type').annotate(c=Count('id'))}
+
+    charts = {
+        'status': {
+            'labels': ['Created','Assigned','In Progress','Completed','Cancelled'],
+            'values': [
+                by_status.get('created',0),
+                by_status.get('assigned',0),
+                by_status.get('in_progress',0),
+                by_status.get('completed',0),
+                by_status.get('cancelled',0),
+            ]
+        },
+        'type': {
+            'labels': ['Service','Sales','Consultation'],
+            'values': [
+                type_counts.get('service',0),
+                type_counts.get('sales',0),
+                type_counts.get('consultation',0),
+            ]
+        },
+        'trend': {'labels': labels, 'values': values},
+    }
+
     orders = list(qs[:300])
     return render(
         request,
         "tracker/reports.html",
-        {"orders": orders, "stats": stats, "filters": {"from": f_from, "to": f_to, "type": f_type}},
+        {
+            "orders": orders,
+            "stats": stats,
+            "filters": {"from": f_from, "to": f_to, "type": f_type},
+            "charts_json": json.dumps(charts),
+            "period": period or ("monthly" if not f_from and not f_to else "custom"),
+            "export_from": f_from or (labels|first if labels else ""),
+            "export_to": f_to or (labels|last if labels else ""),
+        },
     )
 
 @login_required
