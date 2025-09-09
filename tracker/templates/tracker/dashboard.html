@@ -1,0 +1,129 @@
+{% extends 'tracker/base.html' %}
+{% load static %}
+
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="page-title">
+    <div class="row">
+      <div class="col-6"><h4>Dashboard</h4></div>
+      <div class="col-6">
+        <ol class="breadcrumb">
+          <li class="breadcrumb-item"><a href="{% url 'tracker:dashboard' %}">Home</a></li>
+          <li class="breadcrumb-item active">Overview</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="container-fluid">
+  <div class="row g-3">
+    <!-- KPIs -->
+    <div class="col-md-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Total Orders</p><h3 class="mb-0">{{ total_orders }}</h3></div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Customers</p><h3 class="mb-0">{{ total_customers }}</h3></div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Active</p><h3 class="mb-0">{{ active_count }}</h3></div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body"><p class="text-muted mb-1">Stock</p><h3 class="mb-0">{{ total_stock }}</h3></div></div></div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <!-- Latest Orders with truck image -->
+    <div class="col-xxl-6 col-md-12">
+      <div class="card height-equal">
+        <div class="card-header card-no-border total-revenue"><h4>Latest Orders</h4><a href="{% url 'tracker:orders_list' %}">View All</a></div>
+        <div class="card-body pt-0">
+          <div class="table-order table-responsive custom-scrollbar">
+            <table class="latest-orders w-100">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Customer</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for order in recent_orders %}
+                <tr>
+                  <td>
+                    <div class="product-name">
+                      <img class="order-table-images img-fluid" src="https://cdn.builder.io/api/v1/image/assets%2Fbebc376cdd2f4ab3aba9527a99ac7787%2F5125af9d931849989d61e52df11234aa?format=webp&width=800" alt="Truck">
+                      <div class="product-sub">
+                        <a class="f-14 f-w-500" href="{% url 'tracker:order_detail' order.id %}">{{ order.order_number }}</a>
+                        <span class="f-light f-14 f-w-500 d-block">{{ order.created_at|date:'Y-m-d H:i' }}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td><div class="product-sub"><a class="f-14 f-w-500" href="{% url 'tracker:customer_detail' order.customer.id %}">{{ order.customer.full_name }}</a><span class="f-light f-14 f-w-500 d-block">{{ order.customer.customer_type|default:'-'|title }}</span></div></td>
+                  <td><div class="product-sub"><span class="f-14 f-w-500 text-capitalize">{{ order.type }}</span></div></td>
+                  <td>
+                    {% if order.status == 'completed' %}
+                      <div class="badge-light-primary product-sub badge rounded-pill"><span>Completed</span></div>
+                    {% elif order.status == 'in_progress' %}
+                      <div class="badge-light-secondary product-sub badge rounded-pill"><span>In Progress</span></div>
+                    {% elif order.status == 'assigned' %}
+                      <div class="badge-light-warning product-sub badge rounded-pill"><span>Assigned</span></div>
+                    {% elif order.status == 'cancelled' %}
+                      <div class="badge-light-light product-sub badge rounded-pill"><span>Cancelled</span></div>
+                    {% else %}
+                      <div class="badge-light-warning product-sub badge rounded-pill"><span>{{ order.status|capfirst }}</span></div>
+                    {% endif %}
+                  </td>
+                  <td class="text-end"><a class="btn btn-light btn-sm" href="{% url 'tracker:order_detail' order.id %}">View</a></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="text-center f-light">No recent orders</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Inventory with truck image -->
+    <div class="col-xxl-6 col-md-12">
+      <div class="card height-equal">
+        <div class="card-header card-no-border total-revenue"><h4>Inventory</h4><a href="{% url 'tracker:inventory_list' %}">View All</a></div>
+        <div class="card-body pt-0">
+          <div class="table-order table-responsive custom-scrollbar">
+            <table class="order-table w-100">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Brand</th>
+                  <th>Stock</th>
+                  <th>Qty</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in inventory_preview %}
+                <tr>
+                  <td>
+                    <div class="product-name">
+                      <img class="order-table-images img-fluid" src="https://cdn.builder.io/api/v1/image/assets%2Fbebc376cdd2f4ab3aba9527a99ac7787%2F5125af9d931849989d61e52df11234aa?format=webp&width=800" alt="Truck">
+                      <div class="product-sub"><a class="f-14 f-w-600" href="{% url 'tracker:inventory_list' %}">{{ item.name }}</a></div>
+                    </div>
+                  </td>
+                  <td><div class="product-sub"><span class="f-14 f-w-500">{{ item.brand|default:'-' }}</span></div></td>
+                  <td>
+                    <div class="media"><div class="media-body text-end switch-sm"><label class="switch"><input type="checkbox" {% if item.quantity|default:0 > 0 %}checked="checked"{% endif %}><span class="switch-state"></span></label></div></div>
+                  </td>
+                  <td><h6>{{ item.quantity }}</h6></td>
+                  <td class="text-end"><a class="btn btn-light btn-sm" href="{% url 'tracker:inventory_list' %}">Manage</a></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="text-center f-light">No inventory items</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
