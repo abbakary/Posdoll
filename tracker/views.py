@@ -2257,7 +2257,7 @@ def backup_restore(request: HttpRequest):
 # All report views are now in the reports.py module
 # These are just aliases for backward compatibility
 
-    return reports.view_saved_report(request, report_id)
+    
 
 # ---------------------------
 # Analytics Sub-Pages
